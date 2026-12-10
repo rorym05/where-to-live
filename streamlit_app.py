@@ -47,6 +47,71 @@ FACTORS = [
 ]
 
 
+# Six trade-offs: every possible pair of the four factors, so each factor appears three times.
+QUIZ = [
+    ("It's your first apartment. What matters more?",
+     ("rent_share", "Rent that leaves me money to save"),
+     ("finance_jobs_per_1000", "Lots of finance employers nearby")),
+    ("Money is tight this year. Which would help you sleep?",
+     ("rent_share", "A cheaper place to live"),
+     ("unemployment_rate", "Knowing jobs are easy to find")),
+    ("Pick your neighborhood.",
+     ("rent_share", "Quiet and affordable"),
+     ("movers_per_1000", "Buzzing with new arrivals")),
+    ("Your company has a round of layoffs. What do you want around you?",
+     ("unemployment_rate", "A county where very few people are out of work"),
+     ("finance_jobs_per_1000", "Plenty of other finance firms to apply to")),
+    ("Where would you rather start out?",
+     ("unemployment_rate", "A steady, dependable job market"),
+     ("movers_per_1000", "A place people are rushing to")),
+    ("Five years from now, you'd like to be...",
+     ("movers_per_1000", "Growing along with an up-and-coming county"),
+     ("finance_jobs_per_1000", "Climbing the ladder in a finance hub")),
+]
+
+
+def quiz_ratings(picks):
+    """Slider rating for each factor: 1, plus 3 for every time it was picked."""
+    return {f["column"]: 1 + 3 * picks.count(f["column"]) for f in FACTORS}
+
+
+def apply_quiz():
+    """Runs when the quiz is submitted: turn the answers into slider settings."""
+    picks = []
+    for i, (_, first, second) in enumerate(QUIZ):
+        answer = st.session_state.get(f"quiz_{i}")
+        if answer is None:
+            st.session_state["quiz_message"] = ("warning", "Answer all six questions to set your sliders.")
+            return
+        picks.append(first[0] if answer == first[1] else second[0])
+
+    ratings = quiz_ratings(picks)
+    for column, rating in ratings.items():
+        st.session_state[column] = rating
+    best = max(ratings.values())
+    favorites = [f["name"].lower() for f in FACTORS if ratings[f["column"]] == best]
+    st.session_state["quiz_message"] = (
+        "success",
+        f"Your sliders are set. You care most about {' and '.join(favorites)}.",
+    )
+
+
+def clear_quiz_message():
+    st.session_state.pop("quiz_message", None)
+
+
+def quiz():
+    with st.expander("🎯 Not sure what matters most? Take the 6-question quiz"):
+        with st.form("quiz", border=False):
+            for i, (question, first, second) in enumerate(QUIZ):
+                st.radio(f"{i + 1}. {question}", [first[1], second[1]], index=None, key=f"quiz_{i}")
+            st.form_submit_button("Set my sliders", type="primary", on_click=apply_quiz)
+
+    if "quiz_message" in st.session_state:
+        kind, text = st.session_state["quiz_message"]
+        (st.success if kind == "success" else st.warning)(text)
+
+
 @st.cache_data
 def load_counties():
     """Counties with all four factors, each factor also scored from 0 to 100."""
@@ -233,13 +298,17 @@ def county_map(ranked, how_many):
 def find_your_county():
     """The sliders, ranking, map, comparison and charts."""
     st.header("What matters to you?")
+    quiz()
     st.write("Rate each one from 0 (don't care) to 10 (care a lot).")
 
     ratings = {}
     left, right = st.columns(2)
     for i, f in enumerate(FACTORS):
+        st.session_state.setdefault(f["column"], 5)
         with (left if i % 2 == 0 else right):
-            ratings[f["column"]] = st.slider(f["name"], 0, 10, 5, help=f["help"], key=f["column"])
+            ratings[f["column"]] = st.slider(
+                f["name"], 0, 10, help=f["help"], key=f["column"], on_change=clear_quiz_message
+            )
 
     total = sum(ratings.values())
     if total == 0:
@@ -372,6 +441,11 @@ def how_this_works():
     st.write(
         "Each factor's weight is your rating for it divided by the total of your four ratings. "
         "For example, ratings of 10, 5, 5 and 0 become weights of 50%, 25%, 25% and 0%."
+    )
+    st.write(
+        "**If you take the quiz,** it sets the ratings for you. Its six questions each pit two factors "
+        "against each other, so every factor comes up three times. A factor's rating is 1, plus 3 for "
+        "each time you pick it, which gives 1, 4, 7 or 10. You can still move the sliders afterward."
     )
 
     st.subheader("How the fit score is computed")
