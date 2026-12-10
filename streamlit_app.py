@@ -1,9 +1,26 @@
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
 DATA_FILE = Path(__file__).parent / "data_clean" / "county_factors.csv"
+
+# Chart colors for light and dark mode, chosen to stay distinct for color-blind readers.
+CHART_COLORS = {
+    "light": {
+        "factors": ["#257de0", "#f47230", "#00b894", "#f2a600"],
+        "counties": ["#ee7fac", "#008a17"],
+        "surface": "#ffffff",
+        "text": "#31333f",
+    },
+    "dark": {
+        "factors": ["#338ced", "#e76624", "#00a888", "#d28e05"],
+        "counties": ["#e24d8b", "#0aac23"],
+        "surface": "#0e1117",
+        "text": "#fafafa",
+    },
+}
 
 FACTORS = [
     {
@@ -86,6 +103,105 @@ def compare_counties(a, b, number_ranked):
     return pd.DataFrame(rows)
 
 
+def top_ten_points(ranked, ratings):
+    """For the top 10 counties, the points each factor adds to the fit score."""
+    total = sum(ratings.values())
+    rows = []
+    for _, county in ranked.head(10).iterrows():
+        for order, f in enumerate(FACTORS):
+            score = county[f["column"] + "_score"]
+            rows.append({
+                "County": county["County"],
+                "Factor": f["name"],
+                "Order": order,
+                "Points": score * ratings[f["column"]] / total,
+                "Factor score": score,
+                "Fit score": county["fit_score"],
+            })
+    return pd.DataFrame(rows)
+
+
+def top_ten_chart(points, colors):
+    """Stacked bars: each bar's length is the fit score, split by factor."""
+    counties = list(points["County"].unique())
+    y = alt.Y("County:N", sort=counties, title=None, axis=alt.Axis(labelLimit=220))
+    x_scale = alt.Scale(domain=[0, 110])
+    x_axis = alt.Axis(values=[0, 20, 40, 60, 80, 100])
+
+    bars = alt.Chart(points).mark_bar(stroke=colors["surface"], strokeWidth=2).encode(
+        x=alt.X("Points:Q", title="Fit score (points out of 100)", scale=x_scale, axis=x_axis),
+        y=y,
+        color=alt.Color(
+            "Factor:N",
+            scale=alt.Scale(domain=[f["name"] for f in FACTORS], range=colors["factors"]),
+            legend=alt.Legend(orient="top", title=None),
+        ),
+        order=alt.Order("Order:Q"),
+        tooltip=[
+            alt.Tooltip("County:N"),
+            alt.Tooltip("Factor:N"),
+            alt.Tooltip("Factor score:Q", title="Factor score (0 to 100)", format=".1f"),
+            alt.Tooltip("Points:Q", title="Points added", format=".1f"),
+            alt.Tooltip("Fit score:Q", title="Total fit score", format=".1f"),
+        ],
+    )
+    totals = points.drop_duplicates("County")
+    labels = alt.Chart(totals).mark_text(align="left", dx=5, color=colors["text"]).encode(
+        x=alt.X("Fit score:Q", scale=x_scale),
+        y=y,
+        text=alt.Text("Fit score:Q", format=".1f"),
+    )
+    return (bars + labels).properties(height=380)
+
+
+def comparison_scores(a, b):
+    """Both counties' 0-to-100 score on each factor, with the actual value."""
+    rows = []
+    for f in FACTORS:
+        for county in (a, b):
+            rows.append({
+                "Factor": f["name"],
+                "County": county["County"],
+                "Score": county[f["column"] + "_score"],
+                "Actual": f"{county[f['column']]:.1f}",
+                "Measured as": f["label"],
+            })
+    return pd.DataFrame(rows)
+
+
+def comparison_chart(scores, colors):
+    """Side-by-side bars for two counties, one pair per factor."""
+    counties = list(scores["County"].unique())
+    base = alt.Chart(scores).encode(
+        y=alt.Y("Factor:N", sort=[f["name"] for f in FACTORS], title=None, axis=alt.Axis(labelLimit=220)),
+        yOffset=alt.YOffset("County:N", sort=counties),
+        x=alt.X(
+            "Score:Q",
+            title="Factor score (0 to 100, higher is better)",
+            scale=alt.Scale(domain=[0, 110]),
+            axis=alt.Axis(values=[0, 20, 40, 60, 80, 100]),
+        ),
+        tooltip=[
+            alt.Tooltip("County:N"),
+            alt.Tooltip("Factor:N"),
+            alt.Tooltip("Score:Q", title="Factor score (0 to 100)", format=".1f"),
+            alt.Tooltip("Measured as:N"),
+            alt.Tooltip("Actual:N", title="Actual value"),
+        ],
+    )
+    bars = base.mark_bar(cornerRadiusEnd=4, stroke=colors["surface"], strokeWidth=2).encode(
+        color=alt.Color(
+            "County:N",
+            scale=alt.Scale(domain=counties, range=colors["counties"]),
+            legend=alt.Legend(orient="top", title=None, labelLimit=250),
+        )
+    )
+    labels = base.mark_text(align="left", dx=5, color=colors["text"]).encode(
+        text=alt.Text("Score:Q", format=".0f")
+    )
+    return (bars + labels).properties(height=300)
+
+
 st.set_page_config(page_title="Where Should a Finance Graduate Live?", page_icon="🏙️", layout="wide")
 
 st.title("Where should a finance graduate live?")
@@ -127,6 +243,12 @@ st.caption(
     "\"Per 1,000\" means per 1,000 residents."
 )
 
+colors = CHART_COLORS["dark" if st.context.theme.type == "dark" else "light"]
+
+st.subheader("What drives the top 10 fit scores")
+st.altair_chart(top_ten_chart(top_ten_points(ranked, ratings), colors), width="stretch")
+st.caption("Each bar is a county's fit score. The colors show how many points each factor adds.")
+
 st.header("Compare two counties")
 names = sorted(ranked["County"])
 box_a, box_b = st.columns(2)
@@ -142,4 +264,11 @@ else:
     st.caption(
         "Fit score and rank follow your slider settings. "
         "Counties missing any of the four values aren't in the lists."
+    )
+
+    st.subheader("Factor by factor")
+    st.altair_chart(comparison_chart(comparison_scores(a, b), colors), width="stretch")
+    st.caption(
+        "A factor score of 90 means the county does at least as well as 90% of ranked counties "
+        "on that factor. For rent and unemployment, a higher score means a lower rent share or rate."
     )
