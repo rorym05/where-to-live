@@ -2,24 +2,17 @@ from pathlib import Path
 
 import altair as alt
 import pandas as pd
+import pydeck as pdk
 import streamlit as st
 
 DATA_FILE = Path(__file__).parent / "data_clean" / "county_factors.csv"
 
-# Chart colors for light and dark mode, chosen to stay distinct for color-blind readers.
+# Chart colors for the dark theme, chosen to stay distinct for color-blind readers.
 CHART_COLORS = {
-    "light": {
-        "factors": ["#257de0", "#f47230", "#00b894", "#f2a600"],
-        "counties": ["#ee7fac", "#008a17"],
-        "surface": "#ffffff",
-        "text": "#31333f",
-    },
-    "dark": {
-        "factors": ["#338ced", "#e76624", "#00a888", "#d28e05"],
-        "counties": ["#e24d8b", "#0aac23"],
-        "surface": "#0e1117",
-        "text": "#fafafa",
-    },
+    "factors": ["#338ced", "#e76624", "#00a888", "#d28e05"],
+    "counties": ["#e24d8b", "#0aac23"],
+    "surface": "#0b1220",
+    "text": "#e7edf7",
 }
 
 FACTORS = [
@@ -202,8 +195,43 @@ def comparison_chart(scores, colors):
     return (bars + labels).properties(height=300)
 
 
+def county_map(ranked, how_many):
+    """Every ranked county as a dot, with the visitor's top counties in gold."""
+    dots = ranked[["County", "Rank", "fit_score", "latitude", "longitude"]].copy()
+    dots["score"] = dots["fit_score"].map("{:.1f}".format)
+    # Other counties: dim blue for a weak fit, bright blue for a strong one.
+    low, high = (45, 62, 94), (96, 176, 255)
+    strength = (dots["fit_score"] - dots["fit_score"].min()) / max(
+        dots["fit_score"].max() - dots["fit_score"].min(), 1
+    )
+    dots["color"] = [[int(a + (b - a) * s) for a, b in zip(low, high)] + [200] for s in strength]
+    top = dots.head(how_many).assign(color=[[255, 191, 36, 255]] * how_many)
+    others = dots.iloc[how_many:]
+
+    def layer(data, radius, outline):
+        return pdk.Layer(
+            "ScatterplotLayer",
+            data=data,
+            get_position=["longitude", "latitude"],
+            get_fill_color="color",
+            get_radius=radius,
+            radius_units=pdk.types.String("pixels"),
+            stroked=outline,
+            get_line_color=[255, 255, 255],
+            line_width_min_pixels=1 if outline else 0,
+            pickable=True,
+        )
+
+    return pdk.Deck(
+        layers=[layer(others, 3, False), layer(top, 7, True)],
+        initial_view_state=pdk.ViewState(latitude=38.5, longitude=-96, zoom=3),
+        map_style=None,
+        tooltip={"text": "{County}\nRank {Rank}\nFit score {score}"},
+    )
+
+
 def find_your_county():
-    """The sliders, ranking, comparison and charts."""
+    """The sliders, ranking, map, comparison and charts."""
     st.header("What matters to you?")
     st.write("Rate each one from 0 (don't care) to 10 (care a lot).")
 
@@ -221,7 +249,7 @@ def find_your_county():
     st.subheader("Your weights")
     st.caption("How much each factor counts toward a county's fit score.")
     for box, f in zip(st.columns(len(FACTORS)), FACTORS):
-        box.metric(f["name"], f"{100 * ratings[f['column']] / total:.0f}%")
+        box.metric(f["name"], f"{100 * ratings[f['column']] / total:.0f}%", border=True)
 
     ranked = rank_counties(load_counties(), ratings)
 
@@ -239,10 +267,16 @@ def find_your_county():
         "\"Per 1,000\" means per 1,000 residents."
     )
 
-    colors = CHART_COLORS["dark" if st.context.theme.type == "dark" else "light"]
+    st.subheader(f"Your top {how_many} on the map")
+    st.pydeck_chart(county_map(ranked, how_many), height=480)
+    st.caption(
+        f"Gold dots are your top {how_many}. Blue dots are the other ranked counties; a brighter blue "
+        "means a better fit. Hover over a dot for details, and drag the map to see Alaska and Hawaii."
+    )
+
 
     st.subheader("What drives the top 10 fit scores")
-    st.altair_chart(top_ten_chart(top_ten_points(ranked, ratings), colors), width="stretch")
+    st.altair_chart(top_ten_chart(top_ten_points(ranked, ratings), CHART_COLORS), width="stretch")
     st.caption("Each bar is a county's fit score. The colors show how many points each factor adds.")
 
     st.header("Compare two counties")
@@ -264,7 +298,7 @@ def find_your_county():
     )
 
     st.subheader("Factor by factor")
-    st.altair_chart(comparison_chart(comparison_scores(a, b), colors), width="stretch")
+    st.altair_chart(comparison_chart(comparison_scores(a, b), CHART_COLORS), width="stretch")
     st.caption(
         "A factor score of 90 means the county does at least as well as 90% of ranked counties "
         "on that factor. For rent and unemployment, a higher score means a lower rent share or rate."
@@ -330,7 +364,8 @@ def how_this_works():
     st.caption(
         "The rent file is a copy of Zillow's county data taken on October 26, 2026. "
         "The unemployment and income file was downloaded on November 3, 2026, and the finance jobs "
-        "file on December 10, 2026. The list of counties is the Census Bureau's 2025 county gazetteer."
+        "file on December 10, 2026. The list of counties, and each county's spot on the map (its "
+        "center point), come from the Census Bureau's 2025 county gazetteer."
     )
 
     st.subheader("How your ratings become weights")
@@ -382,6 +417,7 @@ def how_this_works():
 
 st.set_page_config(page_title="Where Should a Finance Graduate Live?", page_icon="🏙️", layout="wide")
 
+st.markdown(":green[**▲ COUNTY MARKET WATCH**]")
 st.title("Where should a finance graduate live?")
 st.write("Tell us what matters to you, and we'll rank US counties by how well they fit.")
 

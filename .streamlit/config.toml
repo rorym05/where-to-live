@@ -1,0 +1,13 @@
+# A dark "market dashboard" look.
+[theme]
+base = "dark"
+primaryColor = "#1fae7e"
+backgroundColor = "#0b1220"
+secondaryBackgroundColor = "#141e33"
+textColor = "#e7edf7"
+linkColor = "#6fb8ff"
+borderColor = "#2a3856"
+showWidgetBorder = true
+baseRadius = "small"
+font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+headingFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&display=swap"
