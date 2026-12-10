@@ -1,5 +1,6 @@
 import html
 from pathlib import Path
+from urllib.parse import quote
 
 import altair as alt
 import pandas as pd
@@ -12,8 +13,8 @@ DATA_FILE = Path(__file__).parent / "data_clean" / "county_factors.csv"
 CHART_COLORS = {
     "factors": ["#338ced", "#e76624", "#00a888", "#d28e05"],
     "counties": ["#e24d8b", "#0aac23"],
-    "surface": "#070a0f",
-    "text": "#e6edf3",
+    "surface": "#111a45",
+    "text": "#eef1ff",
 }
 
 FACTORS = [
@@ -82,7 +83,7 @@ def apply_quiz():
     for i, (_, first, second) in enumerate(QUIZ):
         answer = st.session_state.get(f"quiz_{i}")
         if answer is None:
-            st.session_state["quiz_message"] = ("warning", "Answer all six questions to set your sliders.")
+            st.session_state["quiz_message"] = ("warning", "Answer all six questions to set your priorities.")
             return
         picks.append(first[0] if answer == first[1] else second[0])
 
@@ -93,7 +94,7 @@ def apply_quiz():
     favorites = [f["name"].lower() for f in FACTORS if ratings[f["column"]] == best]
     st.session_state["quiz_message"] = (
         "success",
-        f"Your sliders are set. You care most about {' and '.join(favorites)}.",
+        f"Your priorities are set. You care most about {' and '.join(favorites)}.",
     )
 
 
@@ -102,11 +103,10 @@ def clear_quiz_message():
 
 
 def quiz():
-    with st.expander("🔔 Opening bell: not sure what matters most? Take the 6-question quiz"):
-        with st.form("quiz", border=False):
-            for i, (question, first, second) in enumerate(QUIZ):
-                st.radio(f"{i + 1}. {question}", [first[1], second[1]], index=None, key=f"quiz_{i}")
-            st.form_submit_button("Set my sliders", type="primary", on_click=apply_quiz)
+    with st.form("quiz"):
+        for i, (question, first, second) in enumerate(QUIZ):
+            st.radio(f"{i + 1}. {question}", [first[1], second[1]], index=None, key=f"quiz_{i}")
+        st.form_submit_button("Set my priorities", type="primary", on_click=apply_quiz)
 
     if "quiz_message" in st.session_state:
         kind, text = st.session_state["quiz_message"]
@@ -133,10 +133,29 @@ def rank_counties(table, weights):
     ranked = table.assign(fit_score=weighted / sum(weights.values()))
     ranked = ranked.sort_values(["fit_score", "County"], ascending=[False, True])
     ranked["Rank"] = range(1, len(ranked) + 1)
+    ranked["typical_score"] = ranked["fit_score"].median()  # of all counties, before any size filter
     return ranked
 
 
-def compare_counties(a, b, number_ranked):
+# The smallest population a visitor will accept.
+SIZES = {"Any size": 0, "50,000+": 50_000, "100,000+": 100_000, "250,000+": 250_000}
+
+
+def of_size(ranked, size):
+    """Keep counties with at least that many people and renumber them. Fit scores don't change."""
+    kept = ranked[ranked["POPESTIMATE2024"] >= SIZES[size]]
+    return kept.assign(Rank=range(1, len(kept) + 1))
+
+
+RENT_LIMIT = 30  # the common guideline: rent at or under 30% of pay before taxes
+
+
+def rent_of_pay(monthly_rent, salary):
+    """A year of rent as a percent of the visitor's own yearly salary."""
+    return 100 * 12 * monthly_rent / salary
+
+
+def compare_counties(a, b, number_ranked, salary=None):
     """One row per measure: both counties' values and which one does better."""
     # (measure, column, how to write the value, higher is better; None = no winner)
     measures = [
@@ -148,6 +167,11 @@ def compare_counties(a, b, number_ranked):
         ("Typical monthly rent, Sept. 2026", "rent_2026_09", "${:,.0f}", None),
         ("Median household income, 2022", "Median_Household_Income_2022", "${:,.0f}", None),
     ]
+    if salary:
+        a, b = a.copy(), b.copy()
+        for county in (a, b):
+            county["rent_of_pay"] = rent_of_pay(county["rent_2026_09"], salary)
+        measures.insert(2, ("Rent (% of your pay)", "rent_of_pay", "{:.1f}", False))
 
     rows = []
     for measure, column, style, higher_is_better in measures:
@@ -261,6 +285,63 @@ def comparison_chart(scores, colors):
     return (bars + labels).properties(height=300)
 
 
+def skyline_svg():
+    """A strip of city buildings with lit windows, drawn here so no image file is needed."""
+    # Each building is (width, height). Together they are 1200 wide, so the strip repeats cleanly.
+    buildings = [
+        (70, 90), (50, 150), (80, 110), (40, 195), (65, 130), (90, 75), (55, 170), (75, 100),
+        (45, 215), (85, 125), (60, 160), (70, 85), (50, 185), (95, 105), (60, 145), (80, 95),
+        (55, 175), (75, 115),
+    ]
+    shapes = []
+    x = 0
+    for n, (width, height) in enumerate(buildings):
+        top = 230 - height
+        shapes.append(f'<rect x="{x}" y="{top}" width="{width - 4}" height="{height}" fill="#080d26"/>')
+        for row, y in enumerate(range(top + 10, 220, 18)):
+            for col, wx in enumerate(range(x + 8, x + width - 14, 14)):
+                if (n * 7 + row * 5 + col * 3) % 11 < 3:  # light some windows, leave most dark
+                    shapes.append(f'<rect x="{wx}" y="{y}" width="5" height="7" fill="#ffd166" opacity="0.75"/>')
+        x += width
+    # Slightly see-through, so text that scrolls over the buildings stays easy to read.
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 230">'
+        f'<g opacity="0.55">{"".join(shapes)}</g></svg>'
+    )
+
+
+def rising_chart_svg():
+    """A faint stock chart climbing across the sky."""
+    line = "0,360 90,330 160,345 250,280 330,300 420,230 500,255 600,190 690,215 780,140 870,165 1000,40"
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" preserveAspectRatio="none">'
+        f'<polyline points="{line}" fill="none" stroke="#3dffa8" stroke-width="3" opacity="0.22"/></svg>'
+    )
+
+
+def page_background():
+    """The sunset-over-the-city background, and see-through panels for the cards."""
+    skyline = "data:image/svg+xml," + quote(skyline_svg())
+    chart = "data:image/svg+xml," + quote(rising_chart_svg())
+    return f"""
+<style>
+  .stApp {{
+    background-color: #111a45;
+    background-image: url("{skyline}"), url("{chart}"),
+      linear-gradient(180deg, #0c1440 0%, #1c2573 38%, #47297c 66%, #8c3a74 86%, #ac4a58 100%);
+    background-repeat: repeat-x, no-repeat, no-repeat;
+    background-position: left bottom, center, center;
+    background-size: 574px 110px, 100% 75%, 100% 100%;
+    background-attachment: fixed;
+  }}
+  [data-testid="stHeader"] {{ background: rgba(10, 16, 48, 0.9); }}
+  [data-testid="stMetric"], [data-testid="stForm"], [class*="st-key-card"] {{
+    background: rgba(12, 19, 54, 0.92);
+  }}
+</style>
+"""
+
+
 def ticker_symbol(county):
     """A stock-style symbol: first four letters of the county's name, then its state."""
     letters = "".join(ch for ch in county["NAME"] if ch.isalpha())[:4].upper()
@@ -269,7 +350,7 @@ def ticker_symbol(county):
 
 def ticker_tape(ranked):
     """The visitor's top 10 counties scrolling by like stock quotes."""
-    typical = ranked["fit_score"].median()
+    typical = ranked["typical_score"].iloc[0]
     quotes = "".join(
         f'<span class="quote"><span class="symbol">{html.escape(ticker_symbol(county))}</span> '
         f'{html.escape(county["County"])} <b>{county["fit_score"]:.1f}</b> '
@@ -279,8 +360,8 @@ def ticker_tape(ranked):
     # The quotes appear twice so the loop has no gap.
     return f"""
 <style>
-  .tape {{ overflow: hidden; white-space: nowrap; padding: 10px 0; background: #101722;
-          border-top: 1px solid #1f2d3d; border-bottom: 1px solid #1f2d3d;
+  .tape {{ overflow: hidden; white-space: nowrap; padding: 10px 0; background: #080d26;
+          border-top: 1px solid #4b5aa0; border-bottom: 1px solid #4b5aa0;
           font-family: 'IBM Plex Mono', monospace; font-size: 14px; color: #e6edf3; }}
   .reel {{ display: inline-block; width: max-content; animation: roll 60s linear infinite; }}
   .tape:hover .reel {{ animation-play-state: paused; }}
@@ -296,7 +377,8 @@ def ticker_tape(ranked):
 
 def stock_cards(ranked):
     """The top three counties, shown like stock quotes."""
-    typical = ranked["fit_score"].median()
+    typical = ranked["typical_score"].iloc[0]
+    salary = st.session_state.get("salary")
     for box, (_, county) in zip(st.columns(3), ranked.head(3).iterrows()):
         box.metric(
             f"#{county['Rank']} · {ticker_symbol(county)}",
@@ -304,10 +386,12 @@ def stock_cards(ranked):
             f"{county['fit_score'] - typical:+.1f} vs. typical county",
             border=True,
         )
-        box.caption(
-            f"**{county['County']}** · rent {county['rent_share']:.1f}% of income · "
-            f"{county['unemployment_rate']:.1f}% unemployment"
-        )
+        if salary:
+            share = rent_of_pay(county["rent_2026_09"], salary)
+            rent = f"{'✅' if share <= RENT_LIMIT else '⚠️'} rent {share:.1f}% of your pay"
+        else:
+            rent = f"rent {county['rent_share']:.1f}% of income"
+        box.caption(f"**{county['County']}** · {rent} · {county['unemployment_rate']:.1f}% unemployment")
 
 
 def county_map(ranked, how_many):
@@ -345,65 +429,221 @@ def county_map(ranked, how_many):
     )
 
 
-def find_your_county():
-    """The sliders, ranking, map, comparison and charts."""
-    st.header("What matters to you?")
-    quiz()
-    st.write("Rate each one from 0 (don't care) to 10 (care a lot).")
+def keep_settings():
+    """Streamlit forgets a control's value when its screen isn't showing. This keeps them."""
+    defaults = {f["column"]: 5 for f in FACTORS}
+    defaults.update(
+        how_many=10, county_size="Any size", county_a="Benton County, AR", county_b="Washington County, AR"
+    )
+    for key, value in defaults.items():
+        st.session_state[key] = st.session_state.get(key, value)
+    # These start empty, so only carry them over once the visitor has filled them in.
+    for key in ["salary"] + [f"quiz_{i}" for i in range(len(QUIZ))]:
+        if key in st.session_state:
+            st.session_state[key] = st.session_state[key]
 
-    ratings = {}
-    left, right = st.columns(2)
-    for i, f in enumerate(FACTORS):
-        st.session_state.setdefault(f["column"], 5)
-        with (left if i % 2 == 0 else right):
-            ratings[f["column"]] = st.slider(
-                f["name"], 0, 10, help=f["help"], key=f["column"], on_change=clear_quiz_message
-            )
 
+def current_ratings():
+    return {f["column"]: st.session_state[f["column"]] for f in FACTORS}
+
+
+def go_button(label, screen, primary=True):
+    """A button that takes the visitor to another screen."""
+    if st.button(label, key=f"go_{screen}", type="primary" if primary else "secondary"):
+        st.switch_page(SCREENS[screen])
+
+
+def show_weights(ratings):
     total = sum(ratings.values())
-    if total == 0:
-        st.warning("Move at least one slider above 0 to see a ranking.")
-        return
-
     st.subheader("Your weights")
     st.caption("How much each factor counts toward a county's fit score.")
     for box, f in zip(st.columns(len(FACTORS)), FACTORS):
         box.metric(f["name"], f"{100 * ratings[f['column']] / total:.0f}%", border=True)
 
+
+def your_ranking(every_size=False):
+    """The ranked counties for the current settings, or None if every slider is at 0."""
+    ratings = current_ratings()
+    total = sum(ratings.values())
+    if total == 0:
+        st.warning("All your sliders are at 0. Set at least one above 0 to see a ranking.")
+        go_button("Go to my priorities", "priorities")
+        return None
+    st.caption(
+        "Your weights: "
+        + " · ".join(f"{f['name']} {100 * ratings[f['column']] / total:.0f}%" for f in FACTORS)
+    )
     ranked = rank_counties(load_counties(), ratings)
+    return ranked if every_size else of_size(ranked, st.session_state["county_size"])
 
-    st.header("Your top counties")
+
+def size_picker():
+    st.radio(
+        "County size (minimum population)", list(SIZES), horizontal=True, key="county_size",
+        help="Skip small places. This hides smaller counties without changing anyone's fit score.",
+    )
+
+
+def salary_picker():
+    st.number_input(
+        "💵 Your starting salary (optional, per year before taxes)",
+        min_value=1_000, max_value=1_000_000, step=1_000, value=None, key="salary",
+        placeholder="Type your salary and press Enter",
+        help="See how much of your own pay rent would take. This doesn't change anyone's fit score.",
+    )
+
+
+def salary_summary(ranked):
+    """One sentence: the rent this salary can carry, and how many listed counties fit under it."""
+    salary = st.session_state.get("salary")
+    if not salary:
+        return
+    most = salary * RENT_LIMIT / 100 / 12
+    fits = int((rent_of_pay(ranked["rent_2026_09"], salary) <= RENT_LIMIT).sum())
+    message = (
+        f"On \\${salary:,.0f} a year, rent up to \\${most:,.0f} a month stays within {RENT_LIMIT}% of your pay. "
+        f"Typical rent is that low in {fits:,} of the {len(ranked):,} counties in your list."
+    )
+    (st.success if fits else st.warning)(message)
+
+
+def how_many_picker():
+    return st.radio("How many to show", [10, 25, 50], horizontal=True, key="how_many")
+
+
+def home_screen():
+    st.title("Where should a finance graduate live?")
+    st.write("Welcome to the County Exchange. Tell us what matters to you, and we'll rank US counties like stocks.")
+
+    counties = load_counties()
+    first, second, third = st.columns(3)
+    first.metric("Counties listed", f"{len(counties):,}", border=True)
+    second.metric("Factors tracked", len(FACTORS), border=True)
+    ratings = current_ratings()
+    if sum(ratings.values()) > 0:
+        top = of_size(rank_counties(counties, ratings), st.session_state["county_size"]).iloc[0]
+        third.metric("Your current #1", ticker_symbol(top), border=True)
+        third.caption(top["County"])
+
+    st.subheader("Pick how to start")
+    left, right = st.columns(2)
+    with left.container(border=True, height="stretch", key="card_quiz"):
+        st.markdown("### 🔔 Take the quiz")
+        st.write("Six quick trade-offs, and we set your priorities for you.")
+        go_button("Start the quiz →", "quiz")
+    with right.container(border=True, height="stretch", key="card_own"):
+        st.markdown("### 🎚️ Do it yourself")
+        st.write("Rate each factor from 0 to 10 yourself.")
+        go_button("Set my priorities →", "priorities", primary=False)
+
+    st.subheader("What we track")
+    for box, icon, f in zip(st.columns(len(FACTORS)), ["🏠", "💼", "🚚", "🏦"], FACTORS):
+        with box.container(border=True, height="stretch", key=f"card_{f['column']}"):
+            st.markdown(f"### {icon}")
+            st.markdown(f"**{f['name']}**")
+            st.caption(f["help"])
+
+    go_button("📘 How this works", "how", primary=False)
+
+
+def quiz_screen():
+    st.header("🔔 Opening bell quiz")
+    st.write("Six quick trade-offs. Pick the one that sounds more like you.")
+    quiz()
+    ratings = current_ratings()
+    if st.session_state.get("quiz_message", ("",))[0] == "success":
+        show_weights(ratings)
+        go_button("See my rankings →", "rankings")
+
+
+def priorities_screen():
+    st.header("What matters to you?")
+    st.write("Rate each one from 0 (don't care) to 10 (care a lot).")
+
+    left, right = st.columns(2)
+    for i, f in enumerate(FACTORS):
+        with (left if i % 2 == 0 else right):
+            st.slider(f["name"], 0, 10, help=f["help"], key=f["column"], on_change=clear_quiz_message)
+    size_picker()
+    salary_picker()
+
+    ratings = current_ratings()
+    if sum(ratings.values()) == 0:
+        st.warning("Move at least one slider above 0 to see a ranking.")
+        return
+    show_weights(ratings)
+    go_button("See my rankings →", "rankings")
+
+
+def rankings_screen():
+    st.header("📈 Your top counties")
+    ranked = your_ranking()
+    if ranked is None:
+        return
+
+    size_picker()
+    salary_picker()
+    salary_summary(ranked)
     stock_cards(ranked)
-    how_many = st.radio("How many to show", [10, 25, 50], horizontal=True)
-
-    shown = ranked.head(how_many)[["Rank", "County", "fit_score"] + [f["column"] for f in FACTORS]]
+    how_many = how_many_picker()
+    top = ranked.head(how_many)
+    shown = top[["Rank", "County", "fit_score"] + [f["column"] for f in FACTORS]]
     column_config = {"fit_score": st.column_config.NumberColumn("Fit score (0 to 100)", format="%.1f")}
     for f in FACTORS:
         column_config[f["column"]] = st.column_config.NumberColumn(f["label"], format="%.1f")
-
+    salary = st.session_state.get("salary")
+    if salary:
+        share = rent_of_pay(top["rent_2026_09"], salary)
+        shown = shown.copy()
+        shown.insert(3, "rent_of_pay", share)
+        shown.insert(4, "within", share.map(lambda s: "✅ Yes" if s <= RENT_LIMIT else "⚠️ No"))
+        column_config["rent_of_pay"] = st.column_config.NumberColumn("Rent (% of your pay)", format="%.1f")
+        column_config["within"] = st.column_config.TextColumn(f"Within {RENT_LIMIT}%?")
     st.dataframe(shown, hide_index=True, column_config=column_config, width="stretch")
+    size = st.session_state["county_size"]
+    listed = (
+        f"{len(ranked):,} counties are ranked."
+        if size == "Any size"
+        else f"{len(ranked):,} ranked counties have {size} people."
+    )
     st.caption(
-        f"{len(ranked):,} counties are ranked. Counties missing any of the four values are left out. "
+        f"{listed} Counties missing any of the four values are left out. "
         "\"Per 1,000\" means per 1,000 residents."
     )
 
-    st.subheader(f"Your top {how_many} on the map")
-    st.pydeck_chart(county_map(ranked, how_many), height=480)
+    st.subheader("What drives the top 10 fit scores")
+    st.altair_chart(top_ten_chart(top_ten_points(ranked, current_ratings()), CHART_COLORS), width="stretch")
+    st.caption("Each bar is a county's fit score. The colors show how many points each factor adds.")
+    go_button("See them on the map →", "map")
+
+
+def map_screen():
+    st.header("🗺️ Your top counties on the map")
+    ranked = your_ranking()
+    if ranked is None:
+        return
+
+    size_picker()
+    how_many = how_many_picker()
+    st.pydeck_chart(county_map(ranked, how_many), height=560)
     st.caption(
-        f"Gold dots are your top {how_many}. Blue dots are the other ranked counties; a brighter blue "
+        f"Gold dots are your top {how_many}. Blue dots are the other counties in your list; a brighter blue "
         "means a better fit. Hover over a dot for details, and drag the map to see Alaska and Hawaii."
     )
+    go_button("Compare two counties →", "compare")
 
 
-    st.subheader("What drives the top 10 fit scores")
-    st.altair_chart(top_ten_chart(top_ten_points(ranked, ratings), CHART_COLORS), width="stretch")
-    st.caption("Each bar is a county's fit score. The colors show how many points each factor adds.")
+def compare_screen():
+    st.header("⚖️ Compare two counties")
+    ranked = your_ranking(every_size=True)
+    if ranked is None:
+        return
 
-    st.header("Compare two counties")
+    salary_picker()
     names = sorted(ranked["County"])
     box_a, box_b = st.columns(2)
-    first = box_a.selectbox("First county", names, index=names.index("Benton County, AR"), key="county_a")
-    second = box_b.selectbox("Second county", names, index=names.index("Washington County, AR"), key="county_b")
+    first = box_a.selectbox("First county", names, key="county_a")
+    second = box_b.selectbox("Second county", names, key="county_b")
 
     if first == second:
         st.info("Pick two different counties to compare them.")
@@ -411,9 +651,10 @@ def find_your_county():
 
     a = ranked[ranked["County"] == first].iloc[0]
     b = ranked[ranked["County"] == second].iloc[0]
-    st.dataframe(compare_counties(a, b, len(ranked)), hide_index=True, width="stretch")
+    table = compare_counties(a, b, len(ranked), st.session_state.get("salary"))
+    st.dataframe(table, hide_index=True, width="stretch")
     st.caption(
-        "Fit score and rank follow your slider settings. "
+        "Fit score and rank follow your slider settings. This screen includes counties of every size. "
         "Counties missing any of the four values aren't in the lists."
     )
 
@@ -423,6 +664,7 @@ def find_your_county():
         "A factor score of 90 means the county does at least as well as 90% of ranked counties "
         "on that factor. For rent and unemployment, a higher score means a lower rent share or rate."
     )
+    go_button("← Change my priorities", "priorities", primary=False)
 
 
 def how_this_works():
@@ -515,6 +757,22 @@ def how_this_works():
         f"Each counts for 25%, so its fit score is their average, {sum(benton_scores) / 4:.1f}."
     )
 
+    st.subheader("County size filter")
+    st.write(
+        "You can limit the rankings, map and ticker to counties with at least 50,000, 100,000 or "
+        "250,000 people (Census Bureau population estimates for 2024). The filter only hides smaller "
+        "counties and renumbers the ranks. It does not change any county's factor scores or fit score. "
+        "The Compare screen always includes every ranked county."
+    )
+
+    st.subheader("Salary check")
+    st.write(
+        "If you type in a salary, the site takes 12 months of a county's typical rent and divides it by "
+        f"your yearly pay before taxes. Rent of {RENT_LIMIT}% or less is marked ✅, following the common "
+        "30% guideline. Your salary does not change any fit score or rank. It assumes you would earn the "
+        "same pay in every county and does not account for taxes."
+    )
+
     st.subheader("Reading the ticker")
     st.write(
         "Each county's symbol is the first four letters of its name followed by its state. "
@@ -537,32 +795,40 @@ def how_this_works():
   rent and unemployment data still use its old counties.
 - **Puerto Rico is missing** because this data has no rent or population figures for it.
 - **The data comes from different years**, from 2022 incomes to September 2026 rents.
-- **Rent affordability is based on local households**, not on a finance graduate's salary.
+- **The rent factor in the fit score is based on local household incomes**, not on a finance graduate's
+  salary. Use the salary check to see rent against your own pay.
 - **Finance jobs are counted where people work, not where they live.** A county with a large employer
   and few residents can look unusually high. The count includes all finance and insurance jobs,
   not only ones for new graduates.
 - **Scores show order, not distance.** Two counties far apart in score may differ only a little
   in the actual numbers.
 - **A county average hides differences between neighborhoods and towns.**
+- **Small counties can rank near the top.** The four factors say nothing about city life, weather or
+  things to do. Use the county size filter if you want a bigger place.
 """
     )
 
 
 st.set_page_config(page_title="Where Should a Finance Graduate Live?", page_icon="🏙️", layout="wide")
+keep_settings()
 
+SCREENS = {
+    "home": st.Page(home_screen, title="Home", icon="🏠", default=True),
+    "quiz": st.Page(quiz_screen, title="Quiz", icon="🔔", url_path="quiz"),
+    "priorities": st.Page(priorities_screen, title="Priorities", icon="🎚️", url_path="priorities"),
+    "rankings": st.Page(rankings_screen, title="Rankings", icon="📈", url_path="rankings"),
+    "map": st.Page(map_screen, title="Map", icon="🗺️", url_path="map"),
+    "compare": st.Page(compare_screen, title="Compare", icon="⚖️", url_path="compare"),
+    "how": st.Page(how_this_works, title="How this works", icon="📘", url_path="how-this-works"),
+}
+screen = st.navigation(list(SCREENS.values()), position="top")
+
+st.html(page_background())
 st.markdown(":green[**▲ THE COUNTY EXCHANGE**]")
+if sum(current_ratings().values()) > 0:
+    size = st.session_state["county_size"]
+    st.html(ticker_tape(of_size(rank_counties(load_counties(), current_ratings()), size)))
+    among = "" if size == "Any size" else f" among counties with {size} people"
+    st.caption(f"Your top 10{among}: symbol, county, fit score, and ▲ points above the typical (median) county.")
 
-# The sliders sit further down the page, so read their current settings to fill the ticker.
-current = {f["column"]: st.session_state.get(f["column"], 5) for f in FACTORS}
-if sum(current.values()) > 0:
-    st.html(ticker_tape(rank_counties(load_counties(), current)))
-    st.caption("Your top 10: symbol, county, fit score, and ▲ points above the typical (median) county.")
-
-st.title("Where should a finance graduate live?")
-st.write("Tell us what matters to you, and we'll rank US counties by how well they fit.")
-
-find_tab, how_tab = st.tabs(["Find your county", "How this works"])
-with find_tab:
-    find_your_county()
-with how_tab:
-    how_this_works()
+screen.run()

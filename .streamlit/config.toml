@@ -1,13 +1,13 @@
-# A dark "Wall Street trading floor" look.
+# A "Wall Street at sunset" look. The skyline background itself is drawn in streamlit_app.py.
 [theme]
 base = "dark"
 primaryColor = "#14a862"
-backgroundColor = "#070a0f"
-secondaryBackgroundColor = "#101722"
-textColor = "#e6edf3"
-linkColor = "#6fb8ff"
-borderColor = "#1f2d3d"
+backgroundColor = "#111a45"
+secondaryBackgroundColor = "#1b2760"
+textColor = "#eef1ff"
+linkColor = "#8cc8ff"
+borderColor = "#4b5aa0"
 showWidgetBorder = true
-baseRadius = "none"
+baseRadius = "medium"
 font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
 headingFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700&display=swap"
