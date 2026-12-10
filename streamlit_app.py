@@ -202,62 +202,59 @@ def comparison_chart(scores, colors):
     return (bars + labels).properties(height=300)
 
 
-st.set_page_config(page_title="Where Should a Finance Graduate Live?", page_icon="🏙️", layout="wide")
+def find_your_county():
+    """The sliders, ranking, comparison and charts."""
+    st.header("What matters to you?")
+    st.write("Rate each one from 0 (don't care) to 10 (care a lot).")
 
-st.title("Where should a finance graduate live?")
-st.write("Tell us what matters to you, and we'll rank US counties by how well they fit.")
+    ratings = {}
+    left, right = st.columns(2)
+    for i, f in enumerate(FACTORS):
+        with (left if i % 2 == 0 else right):
+            ratings[f["column"]] = st.slider(f["name"], 0, 10, 5, help=f["help"], key=f["column"])
 
-st.header("What matters to you?")
-st.write("Rate each one from 0 (don't care) to 10 (care a lot).")
+    total = sum(ratings.values())
+    if total == 0:
+        st.warning("Move at least one slider above 0 to see a ranking.")
+        return
 
-ratings = {}
-left, right = st.columns(2)
-for i, f in enumerate(FACTORS):
-    with (left if i % 2 == 0 else right):
-        ratings[f["column"]] = st.slider(f["name"], 0, 10, 5, help=f["help"], key=f["column"])
+    st.subheader("Your weights")
+    st.caption("How much each factor counts toward a county's fit score.")
+    for box, f in zip(st.columns(len(FACTORS)), FACTORS):
+        box.metric(f["name"], f"{100 * ratings[f['column']] / total:.0f}%")
 
-total = sum(ratings.values())
-if total == 0:
-    st.warning("Move at least one slider above 0 to see a ranking.")
-    st.stop()
+    ranked = rank_counties(load_counties(), ratings)
 
-st.subheader("Your weights")
-st.caption("How much each factor counts toward a county's fit score.")
-for box, f in zip(st.columns(len(FACTORS)), FACTORS):
-    box.metric(f["name"], f"{100 * ratings[f['column']] / total:.0f}%")
+    st.header("Your top counties")
+    how_many = st.radio("How many to show", [10, 25, 50], horizontal=True)
 
-counties = load_counties()
-ranked = rank_counties(counties, ratings)
+    shown = ranked.head(how_many)[["Rank", "County", "fit_score"] + [f["column"] for f in FACTORS]]
+    column_config = {"fit_score": st.column_config.NumberColumn("Fit score (0 to 100)", format="%.1f")}
+    for f in FACTORS:
+        column_config[f["column"]] = st.column_config.NumberColumn(f["label"], format="%.1f")
 
-st.header("Your top counties")
-how_many = st.radio("How many to show", [10, 25, 50], horizontal=True)
+    st.dataframe(shown, hide_index=True, column_config=column_config, width="stretch")
+    st.caption(
+        f"{len(ranked):,} counties are ranked. Counties missing any of the four values are left out. "
+        "\"Per 1,000\" means per 1,000 residents."
+    )
 
-shown = ranked.head(how_many)[["Rank", "County", "fit_score"] + [f["column"] for f in FACTORS]]
-column_config = {"fit_score": st.column_config.NumberColumn("Fit score (0 to 100)", format="%.1f")}
-for f in FACTORS:
-    column_config[f["column"]] = st.column_config.NumberColumn(f["label"], format="%.1f")
+    colors = CHART_COLORS["dark" if st.context.theme.type == "dark" else "light"]
 
-st.dataframe(shown, hide_index=True, column_config=column_config, width="stretch")
-st.caption(
-    f"{len(ranked):,} counties are ranked. Counties missing any of the four values are left out. "
-    "\"Per 1,000\" means per 1,000 residents."
-)
+    st.subheader("What drives the top 10 fit scores")
+    st.altair_chart(top_ten_chart(top_ten_points(ranked, ratings), colors), width="stretch")
+    st.caption("Each bar is a county's fit score. The colors show how many points each factor adds.")
 
-colors = CHART_COLORS["dark" if st.context.theme.type == "dark" else "light"]
+    st.header("Compare two counties")
+    names = sorted(ranked["County"])
+    box_a, box_b = st.columns(2)
+    first = box_a.selectbox("First county", names, index=names.index("Benton County, AR"), key="county_a")
+    second = box_b.selectbox("Second county", names, index=names.index("Washington County, AR"), key="county_b")
 
-st.subheader("What drives the top 10 fit scores")
-st.altair_chart(top_ten_chart(top_ten_points(ranked, ratings), colors), width="stretch")
-st.caption("Each bar is a county's fit score. The colors show how many points each factor adds.")
+    if first == second:
+        st.info("Pick two different counties to compare them.")
+        return
 
-st.header("Compare two counties")
-names = sorted(ranked["County"])
-box_a, box_b = st.columns(2)
-first = box_a.selectbox("First county", names, index=names.index("Benton County, AR"), key="county_a")
-second = box_b.selectbox("Second county", names, index=names.index("Washington County, AR"), key="county_b")
-
-if first == second:
-    st.info("Pick two different counties to compare them.")
-else:
     a = ranked[ranked["County"] == first].iloc[0]
     b = ranked[ranked["County"] == second].iloc[0]
     st.dataframe(compare_counties(a, b, len(ranked)), hide_index=True, width="stretch")
@@ -272,3 +269,124 @@ else:
         "A factor score of 90 means the county does at least as well as 90% of ranked counties "
         "on that factor. For rent and unemployment, a higher score means a lower rent share or rate."
     )
+
+
+def how_this_works():
+    """The methodology page: data, sources, weights, fit score and caveats."""
+    everything = pd.read_csv(DATA_FILE, dtype={"GEOID": str})
+    ranked = load_counties()
+    missing = {f["column"]: int(everything[f["column"]].isna().sum()) for f in FACTORS}
+    population_share = 100 * ranked["POPESTIMATE2024"].sum() / everything["POPESTIMATE2024"].sum()
+    benton = ranked[ranked["GEOID"] == "05007"].iloc[0]
+    benton_scores = [benton[f["column"] + "_score"] for f in FACTORS]
+
+    st.header("How this works")
+    st.write(
+        "This site scores counties on four factors, combines those scores using "
+        "your slider ratings, and ranks the counties from best to worst fit."
+    )
+
+    st.subheader("The four factors")
+    st.table(pd.DataFrame([
+        {
+            "Factor": "Affordable rent",
+            "What it measures": "12 months of typical rent as a percent of median household income",
+            "Better when": "Lower",
+            "Source": "Rent: Zillow Observed Rent Index. Income: U.S. Census Bureau, Small Area "
+                      "Income and Poverty Estimates, via USDA Economic Research Service",
+            "Date of data": "Rent: September 2026. Income: 2022",
+        },
+        {
+            "Factor": "Low unemployment",
+            "What it measures": "Percent of the labor force without a job",
+            "Better when": "Lower",
+            "Source": "Bureau of Labor Statistics, Local Area Unemployment Statistics, via USDA "
+                      "Economic Research Service",
+            "Date of data": "2023 average",
+        },
+        {
+            "Factor": "People moving in",
+            "What it measures": "People moving in from other US counties minus people moving out, "
+                                "per 1,000 residents",
+            "Better when": "Higher",
+            "Source": "U.S. Census Bureau, Population Estimates, Vintage 2024",
+            "Date of data": "2024",
+        },
+        {
+            "Factor": "Finance jobs",
+            "What it measures": "Private-sector finance and insurance jobs per 1,000 residents",
+            "Better when": "Higher",
+            "Source": "Jobs: Bureau of Labor Statistics, Quarterly Census of Employment and Wages. "
+                      "Population: U.S. Census Bureau",
+            "Date of data": "Jobs: 2025 average. Population: 2024",
+        },
+    ]).set_index("Factor"))
+    st.markdown(
+        "Download pages: [Zillow](https://www.zillow.com/research/data/) · "
+        "[USDA Economic Research Service](https://ers.usda.gov/sites/default/files/_laserfiche/DataFiles/48747/Unemployment2023.xlsx) · "
+        "[Census population estimates](https://www2.census.gov/programs-surveys/popest/datasets/2020-2024/counties/totals/co-est2024-alldata.csv) · "
+        "[BLS employment and wages](https://www.bls.gov/cew/)"
+    )
+    st.caption(
+        "The rent file is a copy of Zillow's county data taken on October 26, 2026. "
+        "The unemployment and income file was downloaded on November 3, 2026, and the finance jobs "
+        "file on December 10, 2026. The list of counties is the Census Bureau's 2025 county gazetteer."
+    )
+
+    st.subheader("How your ratings become weights")
+    st.write(
+        "Each factor's weight is your rating for it divided by the total of your four ratings. "
+        "For example, ratings of 10, 5, 5 and 0 become weights of 50%, 25%, 25% and 0%."
+    )
+
+    st.subheader("How the fit score is computed")
+    st.markdown(
+        f"""
+1. **Factor score.** On each factor, a county gets a score up to 100: the percent of the {len(ranked):,} ranked
+   counties it does at least as well as. The best county scores 100. This puts dollars, percentages
+   and job counts on the same scale.
+2. **Fit score.** Multiply each factor score by its weight, then add the four results.
+"""
+    )
+    st.write(
+        f"**Example: Benton County, Arkansas, with equal ratings.** Its factor scores are "
+        f"{benton_scores[0]:.1f} for rent, {benton_scores[1]:.1f} for unemployment, "
+        f"{benton_scores[2]:.1f} for people moving in and {benton_scores[3]:.1f} for finance jobs. "
+        f"Each counts for 25%, so its fit score is their average, {sum(benton_scores) / 4:.1f}."
+    )
+
+    st.subheader("Caveats")
+    st.markdown(
+        f"""
+- **Many counties are left out.** Only {len(ranked):,} of {len(everything):,} counties have all four values.
+  Those counties hold {population_share:.0f}% of the US population (not counting Puerto Rico).
+  Counties without a value: rent {missing["rent_share"]:,}, unemployment {missing["unemployment_rate"]:,},
+  people moving in {missing["movers_per_1000"]:,}, finance jobs {missing["finance_jobs_per_1000"]:,}.
+  Zillow's rent data is the biggest gap.
+- **Washington, D.C. is missing** because the Bureau of Labor Statistics withholds its finance job count.
+  Other counties with withheld counts are also left out.
+- **Connecticut is missing** because the Census Bureau now divides it into planning regions, while the
+  rent and unemployment data still use its old counties.
+- **Puerto Rico is missing** because this data has no rent or population figures for it.
+- **The data comes from different years**, from 2022 incomes to September 2026 rents.
+- **Rent affordability is based on local households**, not on a finance graduate's salary.
+- **Finance jobs are counted where people work, not where they live.** A county with a large employer
+  and few residents can look unusually high. The count includes all finance and insurance jobs,
+  not only ones for new graduates.
+- **Scores show order, not distance.** Two counties far apart in score may differ only a little
+  in the actual numbers.
+- **A county average hides differences between neighborhoods and towns.**
+"""
+    )
+
+
+st.set_page_config(page_title="Where Should a Finance Graduate Live?", page_icon="🏙️", layout="wide")
+
+st.title("Where should a finance graduate live?")
+st.write("Tell us what matters to you, and we'll rank US counties by how well they fit.")
+
+find_tab, how_tab = st.tabs(["Find your county", "How this works"])
+with find_tab:
+    find_your_county()
+with how_tab:
+    how_this_works()
