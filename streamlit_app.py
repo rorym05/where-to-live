@@ -338,6 +338,7 @@ def page_background():
   [data-testid="stMetric"], [data-testid="stForm"], [class*="st-key-card"] {{
     background: rgba(12, 19, 54, 0.92);
   }}
+  [data-testid="stTable"] table {{ background: #0c1336; }}
 </style>
 """
 
