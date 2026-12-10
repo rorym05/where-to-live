@@ -719,7 +719,7 @@ def how_this_works():
     ]).set_index("Factor"))
     st.markdown(
         "Download pages: [Zillow](https://www.zillow.com/research/data/) · "
-        "[USDA Economic Research Service](https://ers.usda.gov/sites/default/files/_laserfiche/DataFiles/48747/Unemployment2023.xlsx) · "
+        "[USDA Economic Research Service](https://www.ers.usda.gov/data-products/county-level-data-sets/county-level-data-sets-download-data) · "
         "[Census population estimates](https://www2.census.gov/programs-surveys/popest/datasets/2020-2024/counties/totals/co-est2024-alldata.csv) · "
         "[BLS employment and wages](https://www.bls.gov/cew/)"
     )
