@@ -1,3 +1,4 @@
+import html
 from pathlib import Path
 
 import altair as alt
@@ -11,8 +12,8 @@ DATA_FILE = Path(__file__).parent / "data_clean" / "county_factors.csv"
 CHART_COLORS = {
     "factors": ["#338ced", "#e76624", "#00a888", "#d28e05"],
     "counties": ["#e24d8b", "#0aac23"],
-    "surface": "#0b1220",
-    "text": "#e7edf7",
+    "surface": "#070a0f",
+    "text": "#e6edf3",
 }
 
 FACTORS = [
@@ -101,7 +102,7 @@ def clear_quiz_message():
 
 
 def quiz():
-    with st.expander("🎯 Not sure what matters most? Take the 6-question quiz"):
+    with st.expander("🔔 Opening bell: not sure what matters most? Take the 6-question quiz"):
         with st.form("quiz", border=False):
             for i, (question, first, second) in enumerate(QUIZ):
                 st.radio(f"{i + 1}. {question}", [first[1], second[1]], index=None, key=f"quiz_{i}")
@@ -260,6 +261,55 @@ def comparison_chart(scores, colors):
     return (bars + labels).properties(height=300)
 
 
+def ticker_symbol(county):
+    """A stock-style symbol: first four letters of the county's name, then its state."""
+    letters = "".join(ch for ch in county["NAME"] if ch.isalpha())[:4].upper()
+    return f"{letters}.{county['USPS']}"
+
+
+def ticker_tape(ranked):
+    """The visitor's top 10 counties scrolling by like stock quotes."""
+    typical = ranked["fit_score"].median()
+    quotes = "".join(
+        f'<span class="quote"><span class="symbol">{html.escape(ticker_symbol(county))}</span> '
+        f'{html.escape(county["County"])} <b>{county["fit_score"]:.1f}</b> '
+        f'<span class="up">▲{county["fit_score"] - typical:.1f}</span></span>'
+        for _, county in ranked.head(10).iterrows()
+    )
+    # The quotes appear twice so the loop has no gap.
+    return f"""
+<style>
+  .tape {{ overflow: hidden; white-space: nowrap; padding: 10px 0; background: #101722;
+          border-top: 1px solid #1f2d3d; border-bottom: 1px solid #1f2d3d;
+          font-family: 'IBM Plex Mono', monospace; font-size: 14px; color: #e6edf3; }}
+  .reel {{ display: inline-block; width: max-content; animation: roll 60s linear infinite; }}
+  .tape:hover .reel {{ animation-play-state: paused; }}
+  .quote {{ margin-right: 48px; }}
+  .symbol {{ color: #ffbf24; font-weight: 700; }}
+  .up {{ color: #2ee58f; }}
+  @keyframes roll {{ from {{ transform: translateX(0); }} to {{ transform: translateX(-50%); }} }}
+  @media (prefers-reduced-motion: reduce) {{ .reel {{ animation: none; }} .tape {{ overflow-x: auto; }} }}
+</style>
+<div class="tape"><div class="reel">{quotes}{quotes}</div></div>
+"""
+
+
+def stock_cards(ranked):
+    """The top three counties, shown like stock quotes."""
+    typical = ranked["fit_score"].median()
+    for box, (_, county) in zip(st.columns(3), ranked.head(3).iterrows()):
+        box.metric(
+            f"#{county['Rank']} · {ticker_symbol(county)}",
+            f"{county['fit_score']:.1f}",
+            f"{county['fit_score'] - typical:+.1f} vs. typical county",
+            border=True,
+        )
+        box.caption(
+            f"**{county['County']}** · rent {county['rent_share']:.1f}% of income · "
+            f"{county['unemployment_rate']:.1f}% unemployment"
+        )
+
+
 def county_map(ranked, how_many):
     """Every ranked county as a dot, with the visitor's top counties in gold."""
     dots = ranked[["County", "Rank", "fit_score", "latitude", "longitude"]].copy()
@@ -323,6 +373,7 @@ def find_your_county():
     ranked = rank_counties(load_counties(), ratings)
 
     st.header("Your top counties")
+    stock_cards(ranked)
     how_many = st.radio("How many to show", [10, 25, 50], horizontal=True)
 
     shown = ranked.head(how_many)[["Rank", "County", "fit_score"] + [f["column"] for f in FACTORS]]
@@ -464,6 +515,14 @@ def how_this_works():
         f"Each counts for 25%, so its fit score is their average, {sum(benton_scores) / 4:.1f}."
     )
 
+    st.subheader("Reading the ticker")
+    st.write(
+        "Each county's symbol is the first four letters of its name followed by its state. "
+        "The number is its fit score with your current settings, and ▲ shows how many points that is "
+        "above the typical county (the median fit score of all ranked counties). These are not real "
+        "stocks, and the arrows do not show change over time."
+    )
+
     st.subheader("Caveats")
     st.markdown(
         f"""
@@ -491,7 +550,14 @@ def how_this_works():
 
 st.set_page_config(page_title="Where Should a Finance Graduate Live?", page_icon="🏙️", layout="wide")
 
-st.markdown(":green[**▲ COUNTY MARKET WATCH**]")
+st.markdown(":green[**▲ THE COUNTY EXCHANGE**]")
+
+# The sliders sit further down the page, so read their current settings to fill the ticker.
+current = {f["column"]: st.session_state.get(f["column"], 5) for f in FACTORS}
+if sum(current.values()) > 0:
+    st.html(ticker_tape(rank_counties(load_counties(), current)))
+    st.caption("Your top 10: symbol, county, fit score, and ▲ points above the typical (median) county.")
+
 st.title("Where should a finance graduate live?")
 st.write("Tell us what matters to you, and we'll rank US counties by how well they fit.")
 
