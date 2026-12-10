@@ -1,0 +1,11 @@
+# Never uploaded
+data_raw/
+notes/
+.venv/
+.claude/
+__pycache__/
+*.pyc
+
+# Passwords and keys
+.env
+.streamlit/secrets.toml
