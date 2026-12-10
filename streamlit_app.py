@@ -60,6 +60,32 @@ def rank_counties(table, weights):
     return ranked
 
 
+def compare_counties(a, b, number_ranked):
+    """One row per measure: both counties' values and which one does better."""
+    # (measure, column, how to write the value, higher is better; None = no winner)
+    measures = [
+        ("Fit score (0 to 100)", "fit_score", "{:.1f}", True),
+        (f"Rank (out of {number_ranked:,})", "Rank", "{:,.0f}", False),
+    ]
+    measures += [(f["label"], f["column"], "{:.1f}", f["higher_is_better"]) for f in FACTORS]
+    measures += [
+        ("Typical monthly rent, Sept. 2026", "rent_2026_09", "${:,.0f}", None),
+        ("Median household income, 2022", "Median_Household_Income_2022", "${:,.0f}", None),
+    ]
+
+    rows = []
+    for measure, column, style, higher_is_better in measures:
+        shown_a, shown_b = style.format(a[column]), style.format(b[column])
+        if higher_is_better is None:
+            better = ""
+        elif shown_a == shown_b:
+            better = "Tie"
+        else:
+            better = a["County"] if (a[column] > b[column]) == higher_is_better else b["County"]
+        rows.append({"Measure": measure, a["County"]: shown_a, b["County"]: shown_b, "Which is better": better})
+    return pd.DataFrame(rows)
+
+
 st.set_page_config(page_title="Where Should a Finance Graduate Live?", page_icon="🏙️", layout="wide")
 
 st.title("Where should a finance graduate live?")
@@ -100,3 +126,20 @@ st.caption(
     f"{len(ranked):,} counties are ranked. Counties missing any of the four values are left out. "
     "\"Per 1,000\" means per 1,000 residents."
 )
+
+st.header("Compare two counties")
+names = sorted(ranked["County"])
+box_a, box_b = st.columns(2)
+first = box_a.selectbox("First county", names, index=names.index("Benton County, AR"), key="county_a")
+second = box_b.selectbox("Second county", names, index=names.index("Washington County, AR"), key="county_b")
+
+if first == second:
+    st.info("Pick two different counties to compare them.")
+else:
+    a = ranked[ranked["County"] == first].iloc[0]
+    b = ranked[ranked["County"] == second].iloc[0]
+    st.dataframe(compare_counties(a, b, len(ranked)), hide_index=True, width="stretch")
+    st.caption(
+        "Fit score and rank follow your slider settings. "
+        "Counties missing any of the four values aren't in the lists."
+    )
